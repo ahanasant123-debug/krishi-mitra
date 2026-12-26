@@ -13,11 +13,43 @@
  */
 
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  detectPlotLandCover,
+  maskSatelliteBufferWithSharp,
+  DEMO_FALLBACK_PRESETS,
+  landDetectCache
+} from './src/modules/landDetectServer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load optional .env file without overriding existing environment variables
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!(key in process.env)) {
+        process.env[key] = val;
+      }
+    }
+  }
+} catch (_err) {
+  // Ignore malformed or unreadable .env
+}
+
 const app = express();
 const PORT = Number(process.env.PORT) || 8080;
 
@@ -36,17 +68,18 @@ export function securityHeadersMiddleware(req, res, next) {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(self)');
 
-  // Content Security Policy allowing required GIS, weather, AI, and audio providers
+  // Content Security Policy allowing required GIS, Google Maps, weather, AI, and audio providers
   res.setHeader(
     'Content-Security-Policy',
     [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' https://unpkg.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
-      "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data: https://server.arcgisonline.com https://*.arcgisonline.com https://unpkg.com",
+      "script-src 'self' 'unsafe-inline' https://unpkg.com https://maps.googleapis.com https://maps.gstatic.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://maps.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com https://maps.gstatic.com",
+      "img-src 'self' data: blob: https://server.arcgisonline.com https://*.arcgisonline.com https://unpkg.com https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://*.gstatic.com https://*.ggpht.com",
       "media-src 'self' blob: data:",
-      "connect-src 'self' blob: data: https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://api.data.gov.in https://api.elevenlabs.io https://generativelanguage.googleapis.com"
+      "worker-src 'self' blob:",
+      "connect-src 'self' blob: data: https://api.open-meteo.com https://geocoding-api.open-meteo.com https://api.bigdatacloud.net https://api.data.gov.in https://api.elevenlabs.io https://generativelanguage.googleapis.com https://maps.googleapis.com https://*.googleapis.com https://maps.gstatic.com https://rest.isric.org https://overpass-api.de https://nominatim.openstreetmap.org"
     ].join('; ')
   );
 
@@ -123,6 +156,64 @@ app.get('/api/health', (_req, res) => {
     uptime: Math.round(process.uptime())
   });
 });
+
+// Google Maps JS API runtime configuration
+export function handleMapsConfig(_req, res) {
+  const apiKey = (process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({
+    ok: true,
+    enabled: Boolean(apiKey),
+    provider: apiKey ? 'google' : 'leaflet-esri',
+    apiKey: apiKey || null
+  });
+}
+
+app.get('/api/maps/config', handleMapsConfig);
+
+// Hybrid OpenStreetMap + Sharp-Masked Esri + Gemini Vision Land-Cover Detector
+export async function handleLandCoverDetect(req, res) {
+  const { points, locationName = '' } = req.body || {};
+
+  if (!Array.isArray(points) || points.length < 3) {
+    return res.status(400).json({ error: 'At least 3 [lat, lon] polygon vertices are required.' });
+  }
+
+  const validPoints = points.every(
+    (p) =>
+      Array.isArray(p) &&
+      p.length >= 2 &&
+      Number.isFinite(Number(p[0])) &&
+      Number.isFinite(Number(p[1])) &&
+      Math.abs(Number(p[0])) <= 90 &&
+      Math.abs(Number(p[1])) <= 180
+  );
+
+  if (!validPoints) {
+    return res.status(400).json({ error: 'Invalid polygon coordinates.' });
+  }
+
+  const cleanPoints = points.slice(0, 64).map((p) => [Number(p[0]), Number(p[1])]);
+  const cleanLocation = typeof locationName === 'string' ? locationName.trim().slice(0, 120) : '';
+
+  try {
+    const result = await detectPlotLandCover({
+      points: cleanPoints,
+      locationName: cleanLocation
+    });
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({
+      error: 'Land-cover detection failed.',
+      detail: err?.message || 'Unknown error'
+    });
+  }
+}
+
+app.post('/api/land-cover/detect', handleLandCoverDetect);
+app.post('/api/land-detect', handleLandCoverDetect);
+
+export { maskSatelliteBufferWithSharp, DEMO_FALLBACK_PRESETS, landDetectCache };
 
 // Hardened Agmarknet Mandi Commodity Rates Proxy
 export const COMMODITY_REGEX = /^[a-zA-Z0-9\s\-]{1,50}$/;
@@ -218,7 +309,11 @@ export function generateAgronomicSummary({ type = 'irrigation', lang = 'en', dat
         ? `वर्षा के खतरे के कारण यूरिया का छिड़काव अभी न करें।`
         : `खाद देने हेतु अनुकूल समय है।`;
 
-      return `नमस्ते किसान भाई। आपकी ${crop} की फसल (${soil} मिट्टी, ${stage} अवस्था) हेतु सलाह: ${verdictClause}। सर्वोत्तम समय ${when} रहेगा। ${pestClause} ${fertClause}`;
+      const landClause = data.landCover && (data.landCover.buildingsPercent > 0 || data.landCover.waterPercent > 0)
+        ? ` यह सलाह गैर-कृषि निर्माण/जलाशय को छोड़कर केवल ${acres.toFixed(1)} एकड़ वास्तविक कृषि भूमि हेतु है।`
+        : '';
+
+      return `नमस्ते किसान भाई। आपकी ${crop} की फसल (${soil} मिट्टी, ${stage} अवस्था) हेतु सलाह: ${verdictClause}। सर्वोत्तम समय ${when} रहेगा। ${pestClause} ${fertClause}${landClause}`;
     } else {
       let verdictClause = '';
       if (verdict === 'today') {
@@ -239,7 +334,11 @@ export function generateAgronomicSummary({ type = 'irrigation', lang = 'en', dat
         ? `Do not broadcast Urea ahead of the forecast rain.`
         : `Nutrient uptake conditions are favorable.`;
 
-      return `Field Advisory for your ${crop} (${soil}, ${stage} stage): ${verdictClause}, preferably during ${when}. ${pestClause} ${fertClause}`;
+      const landClause = data.landCover && (data.landCover.buildingsPercent > 0 || data.landCover.waterPercent > 0)
+        ? ` Advisory is calibrated strictly for the ${acres.toFixed(1)} acres of cultivable farm land, excluding non-farm structures.`
+        : '';
+
+      return `Field Advisory for your ${crop} (${soil}, ${stage} stage): ${verdictClause}, preferably during ${when}. ${pestClause} ${fertClause}${landClause}`;
     }
   }
 

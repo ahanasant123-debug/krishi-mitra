@@ -1,6 +1,17 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { hashStr, mulberry32, generateSyntheticWeather, buildWeatherURL } from '../src/modules/api.js';
+import {
+  hashStr,
+  mulberry32,
+  generateSyntheticWeather,
+  buildWeatherURL,
+  buildSoilTelemetryURL,
+  buildSoilGridsURL,
+  classifySoilTexture,
+  parseOpenMeteoSoilTelemetry,
+  parseSoilGridsResponse,
+  fetchRealAgronomicData
+} from '../src/modules/api.js';
 
 describe('API & Synthetic Fallback Engine Tests', () => {
   test('hashStr produces deterministic 32-bit unsigned integer', () => {
@@ -59,6 +70,91 @@ describe('API & Synthetic Fallback Engine Tests', () => {
     assert.ok(url.includes('soil_moisture_0_to_7cm'));
     assert.ok(url.includes('soil_moisture_7_to_28cm'));
     assert.ok(url.includes('et0_fao_evapotranspiration'));
+  });
+
+  test('buildSoilTelemetryURL & parseOpenMeteoSoilTelemetry parse live soil moisture & ET', () => {
+    const url = buildSoilTelemetryURL(29.6857, 76.9905);
+    assert.ok(url.includes('soil_temperature_0cm'));
+    assert.ok(url.includes('soil_moisture_0_to_1cm'));
+    assert.ok(url.includes('soil_moisture_3_to_9cm'));
+    assert.ok(url.includes('evapotranspiration'));
+
+    const futureIso = new Date(Date.now() + 3600000).toISOString().slice(0, 16);
+    const parsed = parseOpenMeteoSoilTelemetry(
+      {
+        hourly: {
+          time: [futureIso],
+          soil_temperature_0cm: [26.4],
+          soil_moisture_0_to_1cm: [0.14],
+          soil_moisture_3_to_9cm: [0.16],
+          evapotranspiration: [0.25]
+        }
+      },
+      1.2
+    );
+
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.source, 'open-meteo-live');
+    assert.equal(parsed.soilTemp0cm, 26.4);
+    assert.equal(parsed.rootZoneMoisturePct, 16);
+    assert.ok(parsed.irrigationRecommendation.includes('1.20 ha'));
+  });
+
+  test('buildSoilGridsURL & parseSoilGridsResponse parse clay/sand/silt/pH and handle null masks', () => {
+    const url = buildSoilGridsURL(29.6857, 76.9905);
+    assert.ok(url.includes('rest.isric.org/soilgrids/v2.0/properties/query'));
+    assert.ok(url.includes('property=clay&property=sand&property=silt&property=phh2o&property=soc'));
+
+    const valid = parseSoilGridsResponse({
+      properties: {
+        layers: [
+          { name: 'clay', depths: [{ values: { mean: 220 } }] },
+          { name: 'sand', depths: [{ values: { mean: 410 } }] },
+          { name: 'silt', depths: [{ values: { mean: 370 } }] },
+          { name: 'phh2o', depths: [{ values: { mean: 73 } }] },
+          { name: 'soc', depths: [{ values: { mean: 85 } }] }
+        ]
+      }
+    });
+
+    assert.equal(valid.ok, true);
+    assert.equal(valid.clayPct, 22);
+    assert.equal(valid.sandPct, 41);
+    assert.equal(valid.siltPct, 37);
+    assert.equal(valid.ph, 7.3);
+    assert.equal(valid.socGKg, 8.5);
+    assert.equal(valid.textureClass, 'Loam');
+    assert.equal(classifySoilTexture(45, 25, 30), 'Clay');
+
+    // Urban mask with null values returns ok: false for graceful fallback
+    const urbanNull = parseSoilGridsResponse({
+      properties: {
+        layers: [
+          { name: 'clay', depths: [{ values: { mean: null } }] },
+          { name: 'sand', depths: [{ values: { mean: null } }] },
+          { name: 'silt', depths: [{ values: { mean: null } }] },
+          { name: 'phh2o', depths: [{ values: { mean: null } }] }
+        ]
+      }
+    });
+    assert.equal(urbanNull.ok, false);
+  });
+
+  test('fetchRealAgronomicData falls back gracefully when external APIs fail or time out', async () => {
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      throw new Error('Request timed out');
+    };
+
+    try {
+      const data = await fetchRealAgronomicData(29.6857, 76.9905, 0.8, 'alluvial');
+      assert.equal(data.soilTelemetry.source, 'simulated-fallback');
+      assert.equal(data.soilGrids.source, 'icar-fallback');
+      assert.ok(data.soilGrids.textureClass);
+      assert.ok(data.soilGrids.ph);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 });
 

@@ -24,7 +24,8 @@ import {
   inferSoil,
   computeIrrigationDecision,
   rankCropSuitability,
-  calcScenarioFactors
+  calcScenarioFactors,
+  classifyLandCover
 } from './modules/calculations.js';
 import {
   store,
@@ -46,14 +47,33 @@ import {
   fetchWeather,
   generateSyntheticWeather,
   reverseGeocode,
-  searchPlaces
+  searchPlaces,
+  fetchRealAgronomicData
 } from './modules/api.js';
 import {
+  validatePlotAreaWithTurf,
+  detectLandCoverHybrid,
+  evaluateLandCoverTier,
+  buildPlotAlertUIState
+} from './modules/landCoverModel.js';
+import {
   isLeafletAvailable,
+  isGoogleMapsAvailable,
+  resolveGoogleMapsApiKey,
+  loadGoogleMaps,
+  saveGoogleMapsKey,
+  clearGoogleMapsKey,
+  getSavedGoogleMapsKey,
   initLocationMap,
   initTraceMap,
+  destroyMap,
+  setMapView,
+  moveMarker,
+  resizeMap,
   syncTraceLayers,
-  fitBounds
+  fitBounds,
+  searchGooglePlaces,
+  reverseGeocodeGoogle
 } from './modules/map.js';
 import {
   STEP_METADATA,
@@ -103,6 +123,8 @@ const state = {
   draft: [],
   markers: [],
   polygon: null,
+  footprints: [],
+  agronomic: null,
   setup: getSetup(),
   decision: null,
   ranking: [],
@@ -111,6 +133,7 @@ const state = {
   analytics: false,
   marketCrop: 'wheat',
   storageHorizonDays: 60,
+  landCoverPreset: 'auto',
   maps: {
     loc: null,
     locMarker: null,
@@ -182,10 +205,10 @@ function goStep(targetStep, force = false) {
   // Step activation hooks
   setTimeout(() => {
     if (stepNum === 2 && state.maps.loc) {
-      state.maps.loc.invalidateSize();
+      resizeMap(state.maps.loc);
     }
     if (stepNum === 3) {
-      if (state.maps.trace) state.maps.trace.invalidateSize();
+      if (state.maps.trace) resizeMap(state.maps.trace);
       renderPlotLayers();
     }
     if (stepNum === 4) {
@@ -311,22 +334,96 @@ async function loadWeatherData(forceReload = false) {
 
 /* ---------------- Location & Maps ---------------- */
 
-function setupLocationMap() {
-  if (!isLeafletAvailable() || state.maps.loc) return;
-  const { map, marker } = initLocationMap('locMap', [state.location.lat, state.location.lon], (lat, lon) => {
-    updateLocationCoords(lat, lon, false);
-  });
-  state.maps.loc = map;
-  state.maps.locMarker = marker;
+function updateMapProviderUI(provider) {
+  const attrEl = $('#mapAttribution');
+  const keyBtn = $('#gmapsKeyBtn');
+  const isGoogle = provider === 'google';
+
+  if (attrEl) {
+    attrEl.textContent = isGoogle ? 'Imagery © Google Maps' : 'Imagery © Esri · Maxar';
+  }
+  if (keyBtn) {
+    keyBtn.textContent = isGoogle ? '🗺️ Google Maps Active' : 'Google Maps API';
+    keyBtn.classList.toggle('active', isGoogle);
+  }
 }
 
-function setupTraceMap() {
-  if (!isLeafletAvailable() || state.maps.trace) return;
-  const map = initTraceMap('traceMap', [state.location.lat, state.location.lon], (lat, lon) => {
-    if (state.step !== 3) return;
-    addPlotVertex(lat, lon);
-  });
+function setupLocationMap(forceLeaflet = false) {
+  if ((!isGoogleMapsAvailable() && !isLeafletAvailable()) || state.maps.loc) return;
+  const { map, marker, provider } = initLocationMap(
+    'locMap',
+    [state.location.lat, state.location.lon],
+    (lat, lon) => {
+      updateLocationCoords(lat, lon, false);
+    },
+    { forceLeaflet }
+  );
+  state.maps.loc = map;
+  state.maps.locMarker = marker;
+  updateMapProviderUI(provider);
+}
+
+function setupTraceMap(forceLeaflet = false) {
+  if ((!isGoogleMapsAvailable() && !isLeafletAvailable()) || state.maps.trace) return;
+  const map = initTraceMap(
+    'traceMap',
+    [state.location.lat, state.location.lon],
+    (lat, lon) => {
+      if (state.step !== 3) return;
+      addPlotVertex(lat, lon);
+    },
+    { forceLeaflet }
+  );
   state.maps.trace = map;
+}
+
+function initializeMaps(forceLeaflet = false) {
+  if (state.maps.loc) {
+    destroyMap(state.maps.loc);
+    state.maps.loc = null;
+    state.maps.locMarker = null;
+  }
+  if (state.maps.trace) {
+    destroyMap(state.maps.trace);
+    state.maps.trace = null;
+  }
+  state.markers = [];
+  state.polygon = null;
+
+  setupLocationMap(forceLeaflet);
+  setupTraceMap(forceLeaflet);
+
+  if (state.maps.locMarker) {
+    moveMarker(state.maps.locMarker, state.location.lat, state.location.lon);
+  }
+  if (state.maps.loc) {
+    setMapView(state.maps.loc, state.location.lat, state.location.lon);
+  }
+  if (state.maps.trace) {
+    setMapView(state.maps.trace, state.location.lat, state.location.lon);
+    renderPlotLayers();
+  }
+}
+
+async function initGoogleMapsIfConfigured() {
+  const apiKey = await resolveGoogleMapsApiKey();
+  if (!apiKey) {
+    updateMapProviderUI('leaflet');
+    return false;
+  }
+
+  const loaded = await loadGoogleMaps(apiKey, () => {
+    toast('Google Maps API key authentication failed — using Esri Satellite fallback.', 'warn');
+    initializeMaps(true);
+  });
+
+  if (loaded) {
+    initializeMaps(false);
+    return true;
+  }
+
+  updateMapProviderUI('leaflet');
+  return false;
 }
 
 function updateLocationCoords(lat, lon, skipGeocode = false, isGps = false) {
@@ -336,10 +433,10 @@ function updateLocationCoords(lat, lon, skipGeocode = false, isGps = false) {
   state.location.lon = roundedLon;
 
   if (state.maps.locMarker) {
-    state.maps.locMarker.setLatLng([roundedLat, roundedLon]);
+    moveMarker(state.maps.locMarker, roundedLat, roundedLon);
   }
   if (state.maps.loc) {
-    state.maps.loc.setView([roundedLat, roundedLon], state.maps.loc.getZoom());
+    setMapView(state.maps.loc, roundedLat, roundedLon);
   }
 
   const locCoords = $('#locCoords');
@@ -356,7 +453,11 @@ function updateLocationCoords(lat, lon, skipGeocode = false, isGps = false) {
   }
 
   if (!skipGeocode) {
-    reverseGeocode(roundedLat, roundedLon).then((name) => {
+    const resolveName = async () => {
+      const gName = isGoogleMapsAvailable() ? await reverseGeocodeGoogle(roundedLat, roundedLon) : null;
+      return gName || (await reverseGeocode(roundedLat, roundedLon));
+    };
+    resolveName().then((name) => {
       state.location.name = name;
       const locTitle = $('#locTitle');
       if (locTitle) locTitle.textContent = name;
@@ -369,13 +470,24 @@ function updateLocationCoords(lat, lon, skipGeocode = false, isGps = false) {
 
 /* ---------------- Plot Tracing & 1-Acre Estimation ---------------- */
 
+let plotDetectSeq = 0;
+
+function resetPlotConfirmation() {
+  if (state.plot?.landCover) {
+    state.plot.landCover.userConfirmedFarmland = false;
+  }
+  state.agronomic = null;
+}
+
 function addPlotVertex(lat, lon) {
+  resetPlotConfirmation();
   state.draft.push([Number(lat.toFixed(5)), Number(lon.toFixed(5))]);
   updatePlotUI();
 }
 
 function undoPlotVertex() {
   if (!state.draft.length) return;
+  resetPlotConfirmation();
   state.draft.pop();
   if (state.draft.length < 3) {
     state.plot = null;
@@ -385,6 +497,8 @@ function undoPlotVertex() {
 }
 
 function clearPlotVertices() {
+  plotDetectSeq++;
+  resetPlotConfirmation();
   state.draft = [];
   state.plot = null;
   clearPlot();
@@ -393,6 +507,7 @@ function clearPlotVertices() {
 }
 
 function estimatePlot1Acre() {
+  resetPlotConfirmation();
   const lat = state.location.lat;
   const lon = state.location.lon;
   const estimate = generateAcreSquare(lat, lon, 1.0);
@@ -410,11 +525,146 @@ function estimatePlot1Acre() {
   toast('1-acre estimate placed around your pin.');
 }
 
+async function loadRealAgronomicDataForPlot() {
+  const pts = state.plot?.points || state.draft;
+  const c = (pts && pts.length ? centroid(pts) : null) || [state.location.lat, state.location.lon];
+  const lc = state.plot?.landCover;
+  const netHa =
+    Number(lc?.netCultivableHa) ||
+    Number(state.plot?.areaHa) ||
+    Number(state.setup?.acres || 1) * 0.404686;
+
+  state.agronomic = await fetchRealAgronomicData(c[0], c[1], netHa, state.soilKey);
+  if (state.step === 4) {
+    renderScanDashboard();
+  }
+  return state.agronomic;
+}
+
+function applyPlotAlertUI(landCover, guardrail, emitToast = false) {
+  const uiState = buildPlotAlertUIState(landCover, guardrail);
+  const guardEl = $('#areaGuardrailWarn');
+  const banner = $('#tierAlertBanner');
+  const titleEl = $('#tierAlertTitle');
+  const descEl = $('#tierAlertDesc');
+  const pillEl = $('#tierTelemetryPill');
+  const clearBtn = $('#tierClearRedrawBtn');
+  const confirmBtn = $('#confirmFarmlandToggle');
+  const netNoteEl = $('#netAreaNote');
+  const scanBtn = $('#scanBtn');
+
+  if (guardEl) {
+    if (uiState.guardrailMessage) {
+      guardEl.hidden = false;
+      guardEl.textContent = `⚠️ ${uiState.guardrailMessage}`;
+    } else {
+      guardEl.hidden = true;
+      guardEl.textContent = '';
+    }
+  }
+
+  if (banner) {
+    if (uiState.showBanner) {
+      banner.hidden = false;
+      banner.className = `tier-alert-banner ${uiState.bannerClass || ''}`;
+      if (titleEl) titleEl.textContent = uiState.title || '';
+      if (descEl) descEl.textContent = uiState.desc || '';
+      if (pillEl) {
+        pillEl.textContent = uiState.telemetryPill || '';
+        pillEl.style.display = uiState.telemetryPill ? '' : 'none';
+      }
+      if (clearBtn) clearBtn.hidden = !uiState.showClearRedraw;
+      if (confirmBtn) {
+        confirmBtn.hidden = !uiState.showConfirmToggle;
+        confirmBtn.classList.toggle('confirmed', !!uiState.confirmed);
+        confirmBtn.textContent = uiState.confirmed
+          ? '✓ Farmland Confirmed'
+          : 'Confirm This Is Farmland';
+      }
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  if (netNoteEl) {
+    if (uiState.netAreaNote) {
+      netNoteEl.hidden = false;
+      netNoteEl.textContent = uiState.netAreaNote;
+    } else {
+      netNoteEl.hidden = true;
+      netNoteEl.textContent = '';
+    }
+  }
+
+  if (scanBtn) {
+    scanBtn.disabled = uiState.scanDisabled;
+    scanBtn.classList.toggle('blocked', uiState.mode === 'tier1_hard_block' || uiState.mode === 'guardrail');
+    if (uiState.mode === 'tier1_hard_block') {
+      scanBtn.textContent =
+        landCover?.primaryType === 'water'
+          ? '🚫 Scan Blocked: Water Body in Plot'
+          : '🚫 Scan Blocked: Non-Farm Area';
+    } else if (uiState.mode === 'tier3_ambiguous') {
+      scanBtn.textContent = '⚠️ Verify Outline or Confirm Farmland';
+    } else {
+      scanBtn.textContent = t('scanThisPlot', 'Run Crop Scan →');
+    }
+  }
+
+  if (emitToast && uiState.toastMessage) {
+    toast(uiState.toastMessage, 'warn');
+  }
+}
+
+function syncMapAndSidebarForPlot(pts, landCover, guardrail, emitToast = false) {
+  const traceHint = $('#traceHint');
+  const hasPoly = pts.length >= 3;
+  const acres = guardrail?.areaAcres || (hasPoly ? polygonAreaAcres(pts) : 0);
+
+  if (traceHint) {
+    if (!hasPoly) {
+      traceHint.textContent = `Mark at least three corners (${pts.length}/3) or use the 1-acre estimate.`;
+    } else if (guardrail && !guardrail.valid) {
+      traceHint.textContent = `🚫 ${guardrail.message}`;
+    } else if (landCover?.tier === 'hard_block') {
+      traceHint.textContent = `🚫 Scan Blocked: Non-farm land detected (${acres.toFixed(2)} ac). Krishi Mitra only analyzes farm lands.`;
+    } else if (landCover?.tier === 'ambiguous') {
+      traceHint.textContent = `⚠️ Uncertain land cover (${landCover.confidence}% confidence) — verify outline or confirm farmland.`;
+    } else if (landCover?.tier === 'partial') {
+      traceHint.textContent = `✓ ${landCover.netCultivableAcres.toFixed(2)} ac net cultivable (${landCover.excludedPercent}% non-crop excluded). Ready to scan.`;
+    } else {
+      traceHint.textContent = `${pts.length} corners · ${acres.toFixed(2)} acres farm land. Outline ready. Tap “Run Crop Scan”.`;
+    }
+  }
+
+  applyPlotAlertUI(landCover, guardrail, emitToast);
+
+  if (state.maps.trace) {
+    const synced = syncTraceLayers(
+      state.maps.trace,
+      pts,
+      state.markers,
+      state.polygon,
+      landCover,
+      openAreaDetailsModal,
+      state.footprints
+    );
+    state.markers = synced.markers;
+    state.polygon = synced.polygon;
+    state.footprints = synced.footprints || [];
+  }
+
+  if (hasPoly && landCover) {
+    renderLandCoverCard(landCover);
+  }
+}
+
 function updatePlotUI() {
   const pts = state.draft;
   const hasPoly = pts.length >= 3;
-  const ha = hasPoly ? polygonAreaHa(pts) : 0;
-  const acres = hasPoly ? polygonAreaAcres(pts) : 0;
+  const guardrail = hasPoly ? validatePlotAreaWithTurf(pts) : null;
+  const ha = guardrail ? guardrail.areaHa : hasPoly ? polygonAreaHa(pts) : 0;
+  const acres = guardrail ? guardrail.areaAcres : hasPoly ? polygonAreaAcres(pts) : 0;
   const per = pts.length >= 2 ? perimeterM(pts) : 0;
   const c = pts.length ? centroid(pts) : null;
 
@@ -422,44 +672,20 @@ function updatePlotUI() {
   const areaHa = $('#areaHa');
   const areaBar = $('#areaBar');
   const traceKv = $('#traceKv');
-  const scanBtn = $('#scanBtn');
-  const traceHint = $('#traceHint');
 
   if (areaAcres) areaAcres.textContent = acres.toFixed(2);
   if (areaHa) areaHa.textContent = `${ha.toFixed(3)} hectares`;
   if (areaBar) areaBar.style.width = `${clamp((acres / 5) * 100, 0, 100)}%`;
 
-  if (traceKv) {
-    const isEstimated = state.plot?.isEstimate;
-    traceKv.innerHTML = `
-      <div class="kv"><span>Corners marked</span><b>${pts.length}</b></div>
-      <div class="kv"><span>Perimeter</span><b>${per ? Math.round(per) + ' m' : '—'}</b></div>
-      <div class="kv"><span>Center</span><b>${c ? c[0].toFixed(5) + ', ' + c[1].toFixed(5) : '—'}</b></div>
-      <div class="kv"><span>Area calculation</span><b>${
-        isEstimated
-          ? '<span class="data-badge est">Estimated 1.00 ac</span>'
-          : hasPoly
-          ? '<span class="data-badge live">Satellite Traced</span>'
-          : '—'
-      }</b></div>
-    `;
-  }
+  let landCover = null;
+  if (hasPoly && guardrail?.valid) {
+    const prevConfirmed = Boolean(state.plot?.landCover?.userConfirmedFarmland);
+    landCover = classifyLandCover(pts, {
+      locationName: state.location?.name || '',
+      soilKey: state.soilKey,
+      userConfirmedFarmland: prevConfirmed
+    });
 
-  if (scanBtn) scanBtn.disabled = !hasPoly;
-  if (traceHint) {
-    traceHint.textContent = !hasPoly
-      ? `Mark at least three corners (${pts.length}/3) or use the 1-acre estimate.`
-      : `${pts.length} corners · ${acres.toFixed(2)} acres. Outline ready. Tap “Scan this plot”.`;
-  }
-
-  // Synchronize Leaflet map layers
-  if (state.maps.trace) {
-    const synced = syncTraceLayers(state.maps.trace, pts, state.markers, state.polygon);
-    state.markers = synced.markers;
-    state.polygon = synced.polygon;
-  }
-
-  if (hasPoly) {
     state.plot = {
       points: pts.slice(),
       areaHa: ha,
@@ -467,10 +693,71 @@ function updatePlotUI() {
       perimeter: per,
       centre: c,
       isEstimate: !!state.plot?.isEstimate,
-      dataType: state.plot?.isEstimate ? 'estimated' : 'live'
+      dataType: state.plot?.isEstimate ? 'estimated' : 'live',
+      landCover
     };
     savePlot(state.plot);
+
+    const seq = ++plotDetectSeq;
+    detectLandCoverHybrid(pts, { locationName: state.location?.name || '' }).then((hybridResult) => {
+      if (seq !== plotDetectSeq || !state.plot) return;
+      const merged = prevConfirmed && hybridResult.tier === 'ambiguous'
+        ? evaluateLandCoverTier({ ...hybridResult, ...hybridResult.breakdown, userConfirmedFarmland: true })
+        : hybridResult;
+      state.plot.landCover = merged;
+      savePlot(state.plot);
+      syncMapAndSidebarForPlot(pts, merged, guardrail, merged.tier === 'ambiguous');
+
+      if (merged.canScan) {
+        loadRealAgronomicDataForPlot();
+      }
+    });
+  } else if (hasPoly && guardrail && !guardrail.valid) {
+    plotDetectSeq++;
+    state.plot = {
+      points: pts.slice(),
+      areaHa: ha,
+      acres,
+      perimeter: per,
+      centre: c,
+      isEstimate: false,
+      dataType: 'live',
+      landCover: null
+    };
   }
+
+  if (traceKv) {
+    const isEstimated = state.plot?.isEstimate;
+    const landTag = !guardrail?.valid && hasPoly
+      ? '<span class="data-badge warn"><span class="dot"></span>Area Out of Bounds</span>'
+      : landCover
+      ? (landCover.tier === 'ambiguous'
+          ? '<span class="data-badge est"><span class="dot"></span>⚠️ Verify Outline</span>'
+          : landCover.primaryType === 'buildings'
+          ? '<span class="data-badge warn"><span class="dot"></span>🏢 Buildings</span>'
+          : landCover.primaryType === 'water'
+          ? '<span class="data-badge water"><span class="dot"></span>🌊 Water Body</span>'
+          : landCover.tier === 'partial' || landCover.primaryType === 'mixed'
+          ? '<span class="data-badge est"><span class="dot"></span>🏡 Partial / Mixed</span>'
+          : '<span class="data-badge live"><span class="dot"></span>🌾 Farm Land</span>')
+      : '—';
+
+    traceKv.innerHTML = `
+      <div class="kv"><span>Corners marked</span><b>${pts.length}</b></div>
+      <div class="kv"><span>Perimeter</span><b>${per ? Math.round(per) + ' m' : '—'}</b></div>
+      <div class="kv"><span>Center</span><b>${c ? c[0].toFixed(5) + ', ' + c[1].toFixed(5) : '—'}</b></div>
+      <div class="kv"><span>Land classification</span><b>${landTag}</b></div>
+      <div class="kv"><span>Area calculation</span><b>${
+        isEstimated
+          ? '<span class="data-badge est">Estimated 1.00 ac</span>'
+          : hasPoly
+          ? '<span class="data-badge live">Turf.js Geodesic</span>'
+          : '—'
+      }</b></div>
+    `;
+  }
+
+  syncMapAndSidebarForPlot(pts, landCover, guardrail, false);
 }
 
 function renderPlotLayers() {
@@ -484,14 +771,220 @@ function renderPlotLayers() {
   }
 }
 
+/* ---------------- Land Cover & Area Surface Classification UI ---------------- */
+
+/**
+ * Renders the inline land cover card in Step 3 sidebar.
+ */
+function renderLandCoverCard(lc) {
+  if (!lc) return;
+  const lang = getLanguage();
+  const isHi = lang === 'hi';
+
+  const landCoverBar = $('#landCoverBar');
+  if (landCoverBar) {
+    const farmSeg = landCoverBar.querySelector('.seg.farm');
+    const buildSeg = landCoverBar.querySelector('.seg.build');
+    const waterSeg = landCoverBar.querySelector('.seg.water');
+    const otherSeg = landCoverBar.querySelector('.seg.other');
+    if (farmSeg) farmSeg.style.width = lc.breakdown.farmlandPercent + '%';
+    if (buildSeg) buildSeg.style.width = lc.breakdown.buildingsPercent + '%';
+    if (waterSeg) waterSeg.style.width = lc.breakdown.waterPercent + '%';
+    if (otherSeg) otherSeg.style.width = lc.breakdown.otherPercent + '%';
+  }
+
+  const landCoverBreakdown = $('#landCoverBreakdown');
+  if (landCoverBreakdown) {
+    const parts = [];
+    if (lc.breakdown.farmlandPercent > 0) parts.push(`${lc.breakdown.farmlandPercent}% Farm`);
+    if (lc.breakdown.buildingsPercent > 0) parts.push(`${lc.breakdown.buildingsPercent}% Buildings`);
+    if (lc.breakdown.waterPercent > 0) parts.push(`${lc.breakdown.waterPercent}% Water`);
+    if (lc.breakdown.otherPercent > 0) parts.push(`${lc.breakdown.otherPercent}% Other`);
+    landCoverBreakdown.textContent = parts.join(' · ') + ` (${lc.totalAcres.toFixed(2)} ac)`;
+  }
+
+  const landStatusBadge = $('#landStatusBadge');
+  if (landStatusBadge) {
+    if (lc.primaryType === 'buildings') {
+      landStatusBadge.className = 'data-badge warn';
+      landStatusBadge.innerHTML = '<span class="dot"></span>🏢 ' + (isHi ? 'भवन/निर्माण' : 'Buildings');
+    } else if (lc.primaryType === 'water') {
+      landStatusBadge.className = 'data-badge water';
+      landStatusBadge.innerHTML = '<span class="dot"></span>🌊 ' + (isHi ? 'जलाशय' : 'Water Body');
+    } else if (lc.primaryType === 'mixed') {
+      landStatusBadge.className = 'data-badge est';
+      landStatusBadge.innerHTML = '<span class="dot"></span>🏡 ' + (isHi ? 'मिश्रित' : 'Mixed');
+    } else {
+      landStatusBadge.className = 'data-badge live';
+      landStatusBadge.innerHTML = '<span class="dot"></span>🌾 ' + (isHi ? 'कृषि भूमि' : 'Farm Land');
+    }
+  }
+
+  const landNoticeBox = $('#landNoticeBox');
+  if (landNoticeBox) {
+    const notice = isHi ? lc.noticeHi : lc.notice;
+    if (lc.tier === 'valid' || lc.tier === 'confirmed') {
+      landNoticeBox.hidden = true;
+    } else {
+      landNoticeBox.hidden = false;
+      landNoticeBox.className = 'land-notice-box' +
+        (lc.primaryType === 'buildings' ? ' warn' : lc.primaryType === 'water' ? ' water' : '');
+      landNoticeBox.textContent = notice;
+    }
+  }
+
+  // Update scan button state: block scanning when !lc.canScan
+  const scanBtn = $('#scanBtn');
+  if (scanBtn && !lc.canScan) {
+    scanBtn.disabled = true;
+  }
+}
+
+/**
+ * Opens the full-screen area details modal with comprehensive breakdown.
+ */
+function openAreaDetailsModal() {
+  const modal = $('#areaDetailsModal');
+  if (!modal) return;
+  const lc = state.plot?.landCover;
+  if (!lc) return;
+
+  const lang = getLanguage();
+  const isHi = lang === 'hi';
+
+  // Icon
+  const icon = $('#modalStatusIcon');
+  if (icon) {
+    icon.textContent = lc.primaryType === 'buildings' ? '🏛️'
+      : lc.primaryType === 'water' ? '🌊'
+      : lc.primaryType === 'mixed' ? '🏡'
+      : '🌾';
+  }
+
+  // Title
+  const title = $('#modalTitle');
+  if (title) title.textContent = isHi ? t('areaDetailsTitle') : t('areaDetailsTitle');
+
+  // Alert box
+  const alertBox = $('#modalAlertBox');
+  const alertTitle = $('#modalAlertTitle');
+  const alertDesc = $('#modalAlertDesc');
+  if (alertBox && alertTitle && alertDesc) {
+    if (lc.primaryType === 'buildings') {
+      alertBox.className = 'modal-alert warn';
+      alertTitle.textContent = isHi ? '⚠️ भवन/निर्माण पाया गया' : '⚠️ Buildings / Construction Detected';
+      alertDesc.textContent = isHi ? lc.noticeHi : lc.notice;
+    } else if (lc.primaryType === 'water') {
+      alertBox.className = 'modal-alert water';
+      alertTitle.textContent = isHi ? '⚠️ जलाशय पाया गया' : '⚠️ Water Body Detected';
+      alertDesc.textContent = isHi ? lc.noticeHi : lc.notice;
+    } else if (lc.primaryType === 'mixed') {
+      alertBox.className = 'modal-alert mixed';
+      alertTitle.textContent = isHi ? 'ℹ️ मिश्रित भूमि' : 'ℹ️ Mixed Land Use Detected';
+      alertDesc.textContent = isHi ? lc.noticeHi : lc.notice;
+    } else {
+      alertBox.className = 'modal-alert good';
+      alertTitle.textContent = isHi ? '✅ कृषि योग्य खेत' : '✅ Agricultural Farmland Confirmed';
+      alertDesc.textContent = isHi ? lc.noticeHi : lc.notice;
+    }
+  }
+
+  // Stat cards
+  const set = (id, val) => { const el = $('#' + id); if (el) el.textContent = val; };
+  set('modalFarmAcres', lc.farmlandAcres.toFixed(2) + ' ac');
+  set('modalFarmPct', lc.breakdown.farmlandPercent + '% of total area');
+  set('modalBuildAcres', lc.buildingsAcres.toFixed(2) + ' ac');
+  set('modalBuildPct', lc.breakdown.buildingsPercent + '% of total area');
+  set('modalWaterAcres', lc.waterAcres.toFixed(2) + ' ac');
+  set('modalWaterPct', lc.breakdown.waterPercent + '% of total area');
+  set('modalTotalAcres', lc.totalAcres.toFixed(2) + ' ac');
+  set('modalTotalHa', lc.totalHa.toFixed(3) + ' ha');
+
+  // Features list
+  const featuresList = $('#modalFeaturesList');
+  if (featuresList) {
+    const features = isHi ? lc.structuresHi : lc.structures;
+    featuresList.innerHTML = features.map(f => `<li>${f}</li>`).join('');
+  }
+
+  // Spectral indices
+  set('modalNdvi', lc.spectralIndices.ndvi.toFixed(2));
+  set('modalNdbi', lc.spectralIndices.ndbi.toFixed(2));
+  set('modalNdwi', lc.spectralIndices.ndwi.toFixed(2));
+
+  const ndviStatus = $('#modalNdviStatus');
+  if (ndviStatus) ndviStatus.textContent = lc.spectralIndices.ndvi > 0.3 ? 'Healthy Vegetation' : lc.spectralIndices.ndvi > 0 ? 'Sparse Vegetation' : 'Bare / Impervious';
+  const ndbiStatus = $('#modalNdbiStatus');
+  if (ndbiStatus) ndbiStatus.textContent = lc.spectralIndices.ndbi > 0.2 ? 'High Imperviousness' : lc.spectralIndices.ndbi > 0 ? 'Some Built-up' : 'Low Imperviousness';
+  const ndwiStatus = $('#modalNdwiStatus');
+  if (ndwiStatus) ndwiStatus.textContent = lc.spectralIndices.ndwi > 0.3 ? 'Open Water' : lc.spectralIndices.ndwi > 0 ? 'Moist Surface' : 'Terrestrial';
+
+  // Analyze button visibility
+  const analyzeBtn = $('#modalAnalyzeFarmBtn');
+  if (analyzeBtn) {
+    analyzeBtn.style.display = lc.canAnalyzeFarmland ? '' : 'none';
+  }
+
+  modal.hidden = false;
+}
+
+function closeAreaDetailsModal() {
+  const modal = $('#areaDetailsModal');
+  if (modal) modal.hidden = true;
+}
+
+/**
+ * Updates the scan land summary card on Step 4.
+ */
+function renderScanLandSummary() {
+  const lc = state.plot?.landCover;
+  if (!lc) return;
+  const lang = getLanguage();
+  const isHi = lang === 'hi';
+
+  const scanLandCard = $('#scanLandCard');
+  if (!scanLandCard) return;
+
+  // Only show this card when there's noteworthy non-farm content
+  if (lc.primaryType === 'farmland' && lc.nonFarmAcres < 0.05) {
+    scanLandCard.hidden = true;
+    return;
+  }
+  scanLandCard.hidden = false;
+
+  const titleEl = $('#scanLandTitle');
+  const subEl = $('#scanLandSub');
+
+  if (titleEl) {
+    if (lc.isPureNonFarm) {
+      titleEl.textContent = isHi
+        ? `⚠️ ${lc.labelHi} — कृषि भूमि अनुपलब्ध`
+        : `⚠️ ${lc.label} — No cultivable farmland found`;
+    } else {
+      titleEl.textContent = isHi
+        ? `${lc.farmlandAcres.toFixed(2)} एकड़ कृषि योग्य भूमि का विश्लेषण`
+        : `${lc.farmlandAcres.toFixed(2)} acres of cultivable farmland analyzed`;
+    }
+  }
+
+  if (subEl) {
+    if (lc.isPureNonFarm) {
+      subEl.textContent = isHi ? lc.noticeHi : lc.notice;
+    } else {
+      subEl.textContent = isHi
+        ? `${lc.nonFarmAcres.toFixed(2)} एकड़ गैर-कृषि क्षेत्र (भवन/जलाशय) को छोड़कर।`
+        : `Excluding ${lc.nonFarmAcres.toFixed(2)} acres of non-farm structures (buildings/water bodies).`;
+    }
+  }
+}
+
 /* ---------------- Step 4: Multi-Signal Scan & Farm Setup ---------------- */
 
 function startScanProcess() {
-  if (!state.weather) {
-    loadWeatherData().then(() => startScanAnimation());
-  } else {
-    startScanAnimation();
-  }
+  const tasks = [];
+  if (!state.weather) tasks.push(loadWeatherData());
+  tasks.push(loadRealAgronomicDataForPlot());
+  Promise.all(tasks).then(() => startScanAnimation());
 }
 
 function startScanAnimation() {
@@ -553,6 +1046,9 @@ function renderScanDashboard() {
   const w = state.weather;
   if (!w || !w.daily || !w.hourly) return;
 
+  // Update land cover summary card on Step 4
+  renderScanLandSummary();
+
   const d = w.daily;
   const h = w.hourly;
   const ti = d.time.indexOf(isoLocal()) >= 0 ? d.time.indexOf(isoLocal()) : Math.min(2, d.time.length - 1);
@@ -565,23 +1061,33 @@ function renderScanDashboard() {
   const tmin = d.temperature_2m_min?.[ti] ?? 18;
   const wind = w.current?.wind_speed_10m ?? h.wind_speed_10m?.[hourIdx] ?? 8;
   const rh = w.current?.relative_humidity_2m ?? h.relative_humidity_2m?.[hourIdx] ?? 60;
-  const sm07 = h.soil_moisture_0_to_7cm?.[hourIdx] ?? 0.21;
-  const sm728 = h.soil_moisture_7_to_28cm?.[hourIdx] ?? 0.23;
-  const et0 = d.et0_fao_evapotranspiration?.[ti] ?? 4.0;
+  const sm07 = state.agronomic?.soilTelemetry?.soilMoisture0_1cm ?? h.soil_moisture_0_to_7cm?.[hourIdx] ?? 0.21;
+  const sm728 = state.agronomic?.soilTelemetry?.soilMoisture3_9cm ?? h.soil_moisture_7_to_28cm?.[hourIdx] ?? 0.23;
+  const soilTemp0 = state.agronomic?.soilTelemetry?.soilTemp0cm;
+  const liveEtHr = state.agronomic?.soilTelemetry?.evapotranspirationMmHr;
+  const dailyEt = state.agronomic?.soilTelemetry?.dailyEtMm ?? d.et0_fao_evapotranspiration?.[ti] ?? 4.0;
+  const rootZonePct = state.agronomic?.soilTelemetry?.rootZoneMoisturePct ?? Math.round(sm07 * 100);
+  const irrRec = state.agronomic?.soilTelemetry?.irrigationRecommendation || '';
+  const sg = state.agronomic?.soilGrids;
+  const et0 = dailyEt;
 
   const isSim = state.source === 'simulated' || w._synthetic;
   const srcBadge = isSim
     ? '<span class="data-badge sim"><span class="dot"></span>Simulated</span>'
     : '<span class="data-badge live"><span class="dot"></span>Live</span>';
+  const liveSoilBadge =
+    state.agronomic?.soilTelemetry?.source === 'open-meteo-live'
+      ? '<span class="data-badge live"><span class="dot"></span>Open-Meteo Live</span>'
+      : srcBadge;
 
   // 6 Tiles Strip with explicit Live / Simulated separation
   const tiles = [
     { title: 'Rain today', val: fmt(rainToday, 1), unit: 'mm', note: 'next 24h', badge: srcBadge },
-    { title: 'Rain in 3 days', val: fmt(rain3, 1), unit: 'mm', note: rain3 > 15 ? 'useful' : 'light', badge: srcBadge },
-    { title: 'Temperature', val: `${fmt(tmax)}°`, unit: `/${fmt(tmin)}°`, note: 'today', badge: srcBadge },
+    { title: 'Evapotranspiration', val: fmt(dailyEt, 1), unit: 'mm/d', note: liveEtHr != null ? `${liveEtHr} mm/hr now` : 'FAO ET₀', badge: liveSoilBadge },
+    { title: 'Temperature', val: `${fmt(tmax)}°`, unit: `/${fmt(tmin)}°`, note: soilTemp0 != null ? `Soil ${soilTemp0}°C` : 'today', badge: srcBadge },
     { title: 'Wind speed', val: fmt(wind), unit: 'km/h', note: wind > 18 ? 'breezy' : 'calm', badge: srcBadge },
     { title: 'Humidity', val: fmt(rh), unit: '%', note: rh > 80 ? 'humid' : 'dry', badge: srcBadge },
-    { title: 'Soil moisture', val: fmt(sm07 * 100, 0), unit: '%', note: '0–7 cm (ERA5)', badge: srcBadge }
+    { title: 'Root-zone moisture', val: `${rootZonePct}`, unit: '%', note: `${fmt(sm07 * 100, 0)}% top · ${fmt(sm728 * 100, 0)}% root`, badge: liveSoilBadge }
   ];
 
   const dataStrip = $('#dataStrip');
@@ -599,30 +1105,40 @@ function renderScanDashboard() {
       .join('');
   }
 
-  // Soil Inference & Profile Card
+  // Soil Inference & ISRIC SoilGrids Live Profile Card
   state.soilKey = inferSoil(state.location.lat, state.location.lon, sm07);
   const s = SOILS[state.soilKey];
+  const isLiveSoilGrids = sg?.source === 'isric-soilgrids';
+  const textureText = isLiveSoilGrids
+    ? `${sg.textureClass} (${sg.clayPct}% clay · ${sg.sandPct}% sand · ${sg.siltPct}% silt)`
+    : s.texture;
+  const phText = isLiveSoilGrids ? `${sg.ph}` : s.ph;
+  const omText = isLiveSoilGrids && sg.socGKg != null ? `${sg.socGKg} g/kg SOC` : s.om;
+  const soilBadgeHtml = isLiveSoilGrids
+    ? '<span class="data-badge live"><span class="dot"></span>ISRIC SoilGrids 2.0</span>'
+    : '<span class="data-badge est"><span class="dot"></span>Estimated Model</span>';
+
   const soilCard = $('#soilCard');
   if (soilCard) {
     soilCard.innerHTML = `
       <div class="soil-head">
         <div>
-          <div class="eyebrow">Soil profile · <span class="data-badge est"><span class="dot"></span>Estimated Model</span></div>
-          <div class="soil-name">${s.name}</div>
-          <div class="soil-sub">Calibrated for coordinates & ERA5 moisture</div>
+          <div class="eyebrow">Soil profile · ${soilBadgeHtml}</div>
+          <div class="soil-name">${isLiveSoilGrids ? sg.textureClass : s.name}</div>
+          <div class="soil-sub">${isLiveSoilGrids ? 'Live ISRIC SoilGrids 0–5 cm + Open-Meteo root-zone moisture' : 'Calibrated for coordinates & Open-Meteo moisture'}</div>
         </div>
         <div class="soil-swatch" style="background:${s.color}"></div>
       </div>
       <div class="kv-list">
-        <div class="kv"><span>Texture class</span><b>${s.texture}</b></div>
-        <div class="kv"><span>Soil pH</span><b>${s.ph}</b></div>
-        <div class="kv"><span>Organic matter</span><b>${s.om}</b></div>
+        <div class="kv"><span>Texture class</span><b>${textureText}</b></div>
+        <div class="kv"><span>Soil pH</span><b>${phText}</b></div>
+        <div class="kv"><span>Organic carbon / matter</span><b>${omText}</b></div>
         <div class="kv"><span>Internal drainage</span><b>${s.drain}</b></div>
         <div class="kv"><span>Available capacity</span><b>${s.hold} (~${s.tawPerMeter} mm/m)</b></div>
-        <div class="kv"><span>Top / Deep moisture</span><b>${fmt(sm07 * 100, 0)}% / ${fmt(sm728 * 100, 0)}%</b></div>
+        <div class="kv"><span>Moisture (0–1 cm / 3–9 cm)</span><b>${fmt(sm07 * 100, 1)}% / ${fmt(sm728 * 100, 1)}%</b></div>
       </div>
-      <p class="soil-note">${s.note}</p>
-      <div class="conf-tag" style="display:inline-block;margin-top:10px">Inferred · ICAR agro-zone + ERA5-Land moisture</div>
+      <p class="soil-note">${irrRec || s.note}</p>
+      <div class="conf-tag" style="display:inline-block;margin-top:10px">${isLiveSoilGrids ? 'Live · ISRIC SoilGrids v2.0 + Open-Meteo' : 'Inferred · ICAR agro-zone + Open-Meteo fallback'}</div>
     `;
   }
 
@@ -658,7 +1174,17 @@ function renderScanDashboard() {
   if (irrigationSel) irrigationSel.value = state.setup.irrigation;
   if (sowDateInput) sowDateInput.value = state.setup.sowDate || isoLocal();
   if (acresInput) {
-    const targetAcres = state.plot ? Math.max(0.1, Number(state.plot.acres.toFixed(2))) : state.setup.acres;
+    let targetAcres = state.setup.acres;
+    if (state.plot) {
+      if (state.plot.landCover && state.plot.landCover.netCultivableAcres > 0) {
+        targetAcres = Math.max(0.1, Number(state.plot.landCover.netCultivableAcres.toFixed(2)));
+      } else if (state.plot.landCover && state.plot.landCover.canAnalyzeFarmland) {
+        // Enforce domain rule: Krishi Mitra strictly analyzes the cultivable farm land portion
+        targetAcres = Math.max(0.1, Number(state.plot.landCover.farmlandAcres.toFixed(2)));
+      } else {
+        targetAcres = Math.max(0.1, Number(state.plot.acres.toFixed(2)));
+      }
+    }
     acresInput.value = targetAcres;
     state.setup.acres = targetAcres;
   }
@@ -1542,7 +2068,8 @@ function bindAppEvents() {
         const lon = Number(pos.coords.longitude.toFixed(5));
         state.accuracy = pos.coords.accuracy;
         updateLocationCoords(lat, lon, true, true);
-        const name = await reverseGeocode(lat, lon);
+        const gName = isGoogleMapsAvailable() ? await reverseGeocodeGoogle(lat, lon) : null;
+        const name = gName || (await reverseGeocode(lat, lon));
         state.location.name = name;
         const locTitle = $('#locTitle');
         if (locTitle) locTitle.textContent = name;
@@ -1558,6 +2085,44 @@ function bindAppEvents() {
   const gpsBtn2 = $('#gpsBtn2');
   if (gpsBtn) gpsBtn.addEventListener('click', handleLocate);
   if (gpsBtn2) gpsBtn2.addEventListener('click', handleLocate);
+
+  // Google Maps API Key Configuration Button
+  const gmapsKeyBtn = $('#gmapsKeyBtn');
+  if (gmapsKeyBtn) {
+    gmapsKeyBtn.addEventListener('click', async () => {
+      const currentSaved = getSavedGoogleMapsKey();
+      const entered = window.prompt(
+        'Enter your Google Maps JavaScript API key (leave blank to clear and use server/default map):',
+        currentSaved
+      );
+      if (entered === null) return;
+      const trimmed = entered.trim();
+      if (!trimmed) {
+        clearGoogleMapsKey();
+        const switched = await initGoogleMapsIfConfigured();
+        if (!switched) {
+          initializeMaps(true);
+          toast('Cleared saved Google Maps key — using Esri Satellite fallback.');
+        } else {
+          toast('Using server-configured Google Maps key.');
+        }
+        return;
+      }
+      saveGoogleMapsKey(trimmed);
+      toast('Loading Google Maps…');
+      const loaded = await loadGoogleMaps(trimmed, () => {
+        toast('Google Maps API key authentication failed — using Esri Satellite fallback.', 'warn');
+        initializeMaps(true);
+      });
+      if (loaded) {
+        initializeMaps(false);
+        toast('Google Maps Satellite & Places active.');
+      } else {
+        initializeMaps(true);
+        toast('Could not load Google Maps with that key — using Esri Satellite fallback.', 'warn');
+      }
+    });
+  }
 
   // Confirm Location Button
   const confirmLocBtn = $('#confirmLocBtn');
@@ -1583,6 +2148,35 @@ function bindAppEvents() {
   if (clearBtn) clearBtn.addEventListener('click', clearPlotVertices);
   if (estimateBtn) estimateBtn.addEventListener('click', estimatePlot1Acre);
 
+  const tierClearRedrawBtn = $('#tierClearRedrawBtn');
+  if (tierClearRedrawBtn) {
+    tierClearRedrawBtn.addEventListener('click', clearPlotVertices);
+  }
+
+  const confirmFarmlandToggle = $('#confirmFarmlandToggle');
+  if (confirmFarmlandToggle) {
+    confirmFarmlandToggle.addEventListener('click', () => {
+      if (!state.plot?.landCover) return;
+      const nextConfirmed = !state.plot.landCover.userConfirmedFarmland;
+      const updated = evaluateLandCoverTier({
+        ...state.plot.landCover,
+        ...state.plot.landCover.breakdown,
+        userConfirmedFarmland: nextConfirmed
+      });
+      state.plot.landCover = updated;
+      savePlot(state.plot);
+      const guardrail = validatePlotAreaWithTurf(state.draft);
+      syncMapAndSidebarForPlot(state.draft, updated, guardrail, false);
+
+      if (nextConfirmed) {
+        toast('Farmland confirmed — fetching real-time soil & evapotranspiration data.');
+        loadRealAgronomicDataForPlot();
+      } else {
+        toast('Manual confirmation removed — outline verification required.', 'warn');
+      }
+    });
+  }
+
   if (finishBtn) {
     finishBtn.addEventListener('click', () => {
       if (state.draft.length < 3) {
@@ -1600,7 +2194,74 @@ function bindAppEvents() {
         toast('Mark at least three corners or use 1-acre estimate.', 'warn');
         return;
       }
+      const guardrail = validatePlotAreaWithTurf(state.plot.points);
+      if (!guardrail.valid) {
+        toast(guardrail.message || 'Plot area out of bounds.', 'warn');
+        return;
+      }
+      const lc = state.plot.landCover;
+      if (lc && !lc.canScan) {
+        const lang = getLanguage();
+        const isHi = lang === 'hi';
+        const msg = lc.tier === 'ambiguous'
+          ? `Uncertain land cover (${lc.confidence}% confidence) — verify outline or confirm farmland.`
+          : lc.hasWater || lc.primaryType === 'water'
+          ? (isHi ? 'स्कैन अवरुद्ध: चयनित क्षेत्र में जलाशय मौजूद है। कृषि मित्र केवल कृषि योग्य खेत का विश्लेषण करता है।' : 'Cannot scan: Water body detected in selected area. Krishi Mitra only analyzes farm lands.')
+          : (isHi ? 'स्कैन अवरुद्ध: चयनित क्षेत्र में पहले से भवन/निर्माण मौजूद है। कृषि मित्र केवल कृषि योग्य खेत का विश्लेषण करता है।' : 'Cannot scan: Buildings or construction detected in selected area. Krishi Mitra only analyzes farm lands.');
+        toast(msg, 'warn');
+        openAreaDetailsModal();
+        return;
+      }
       goStep(4);
+    });
+  }
+
+  // View Area Details Button (Step 3)
+  const viewAreaDetailsBtn = $('#viewAreaDetailsBtn');
+  if (viewAreaDetailsBtn) {
+    viewAreaDetailsBtn.addEventListener('click', openAreaDetailsModal);
+  }
+
+  // View Area Details Button (Step 4 scan card)
+  const scanAreaDetailsBtn = $('#scanAreaDetailsBtn');
+  if (scanAreaDetailsBtn) {
+    scanAreaDetailsBtn.addEventListener('click', openAreaDetailsModal);
+  }
+
+  // Modal close/dismiss buttons
+  const closeAreaModalBtn = $('#closeAreaModalBtn');
+  const modalDismissBtn = $('#modalDismissBtn');
+  if (closeAreaModalBtn) closeAreaModalBtn.addEventListener('click', closeAreaDetailsModal);
+  if (modalDismissBtn) modalDismissBtn.addEventListener('click', closeAreaDetailsModal);
+
+  // Modal: Redraw Plot button
+  const modalRedrawBtn = $('#modalRedrawBtn');
+  if (modalRedrawBtn) {
+    modalRedrawBtn.addEventListener('click', () => {
+      closeAreaDetailsModal();
+      clearPlotVertices();
+    });
+  }
+
+  // Modal: Analyze Farm Only button
+  const modalAnalyzeFarmBtn = $('#modalAnalyzeFarmBtn');
+  if (modalAnalyzeFarmBtn) {
+    modalAnalyzeFarmBtn.addEventListener('click', () => {
+      closeAreaDetailsModal();
+      if (state.plot && state.plot.landCover && state.plot.landCover.canAnalyzeFarmland) {
+        // Proceed — the models will use effective farm acres
+        goStep(4);
+      } else {
+        toast('No cultivable farm land found in this area. Please adjust your plot.', 'warn');
+      }
+    });
+  }
+
+  // Close modal on backdrop click
+  const areaDetailsModal = $('#areaDetailsModal');
+  if (areaDetailsModal) {
+    areaDetailsModal.addEventListener('click', (e) => {
+      if (e.target === areaDetailsModal) closeAreaDetailsModal();
     });
   }
 
@@ -1760,7 +2421,8 @@ function bindAiAdvisorEvents() {
       when: state.decision.when,
       stage: state.decision.stage,
       pestRisk: state.decision.pestRisk,
-      fertPlan: state.decision.fertPlan
+      fertPlan: state.decision.fertPlan,
+      landCover: state.plot?.landCover
     };
 
     const res = await fetchAiSummary({ type: 'irrigation', lang, data });
@@ -2121,7 +2783,8 @@ function bindSearchAutocomplete() {
       return;
     }
     timer = setTimeout(async () => {
-      const results = await searchPlaces(q);
+      const gResults = isGoogleMapsAvailable() ? await searchGooglePlaces(q) : null;
+      const results = gResults || (await searchPlaces(q));
       if (!results.length) {
         pop.innerHTML = '<div style="padding:12px 13px;font-size:12px;color:#6d7a68">No place found</div>';
       } else {
@@ -2191,8 +2854,8 @@ function bindSearchAutocomplete() {
 /* ---------------- Boot Orchestrator ---------------- */
 
 export function bootApp() {
-  setupLocationMap();
-  setupTraceMap();
+  initializeMaps(false);
+  initGoogleMapsIfConfigured();
   bindAuthEvents();
   bindAppEvents();
   applyTranslations();

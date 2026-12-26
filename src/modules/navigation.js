@@ -56,6 +56,39 @@ export function canNavigateToStep(targetStep, state) {
     return { allowed: false, reason: 'Please mark or estimate at least 3 corners of your plot.', suggestedStep: 3 };
   }
 
+  // Domain Guard: Krishi Mitra only analyzes farm lands.
+  // Allow Tier 2 partial (<10% non-farm excluded) and Tier 3 manual farmland confirmation,
+  // while strictly blocking Tier 1 hard blocks and unconfirmed ambiguous plots.
+  if (state.plot?.landCover) {
+    const lc = state.plot.landCover;
+    const isTierAllowed =
+      lc.tier === 'valid' ||
+      lc.tier === 'partial' ||
+      (lc.userConfirmedFarmland === true && lc.tier !== 'hard_block');
+
+    if (!isTierAllowed) {
+      if (
+        lc.tier === 'hard_block' ||
+        lc.tier === 'ambiguous' ||
+        lc.hasBuilding ||
+        lc.hasWater ||
+        lc.primaryType === 'buildings' ||
+        lc.primaryType === 'water' ||
+        lc.canAnalyzeFarmland === false
+      ) {
+        return {
+          allowed: false,
+          reason:
+            lc.scanBlockedReason ||
+            (lc.hasWater || lc.primaryType === 'water'
+              ? 'Selected area contains a water body. Krishi Mitra only analyzes agricultural farm lands.'
+              : 'Selected area contains buildings/construction. Krishi Mitra only analyzes agricultural farm lands.'),
+          suggestedStep: 3
+        };
+      }
+    }
+  }
+
   if (stepNum === 4) {
     return { allowed: true };
   }

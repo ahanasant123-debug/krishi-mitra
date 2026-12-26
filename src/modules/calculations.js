@@ -9,8 +9,9 @@ import { CROPS } from '../data/crops.js';
 import { SOILS } from '../data/soils.js';
 import { analyzePestAndDiseaseRisk } from './pestModel.js';
 import { analyzeFertilizerStewardship } from './fertilizerModel.js';
+import { classifyLandCover } from './landCoverModel.js';
 
-export { analyzePestAndDiseaseRisk, analyzeFertilizerStewardship };
+export { analyzePestAndDiseaseRisk, analyzeFertilizerStewardship, classifyLandCover };
 
 /* ---------------- Basic Math & Formatting ---------------- */
 

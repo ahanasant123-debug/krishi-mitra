@@ -101,6 +101,48 @@ describe('Navigation Step Guard Tests', () => {
     assert.equal(canNavigateToStep(7, state).allowed, true);
   });
 
+  test('blocks step 4+ when plot land cover is purely non-farm (buildings/water)', () => {
+    const state = {
+      user: { name: 'Farmer' },
+      location: { lat: 29.6857, lon: 76.9905 },
+      plot: {
+        points: [[28.63, 77.21], [28.63, 77.22], [28.64, 77.22]],
+        landCover: { canAnalyzeFarmland: false }
+      }
+    };
+    const res = canNavigateToStep(4, state);
+    assert.equal(res.allowed, false);
+    assert.ok(res.reason.includes('buildings') || res.reason.includes('water') || res.reason.includes('farm'));
+    assert.equal(res.suggestedStep, 3);
+  });
+
+  test('strictly blocks step 4 when plot contains buildings or construction', () => {
+    const state = {
+      user: { name: 'Farmer' },
+      location: { lat: 29.6857, lon: 76.9905 },
+      plot: {
+        points: [[28.63, 77.21], [28.63, 77.22], [28.64, 77.22]],
+        landCover: { hasBuilding: true, primaryType: 'buildings' }
+      }
+    };
+    const res = canNavigateToStep(4, state);
+    assert.equal(res.allowed, false);
+    assert.ok(res.reason.includes('buildings') || res.reason.includes('construction'));
+    assert.equal(res.suggestedStep, 3);
+  });
+
+  test('allows step 4 when plot has valid land cover with cultivable farm land', () => {
+    const state = {
+      user: { name: 'Farmer' },
+      location: { lat: 29.6857, lon: 76.9905 },
+      plot: {
+        points: [[29.685, 76.99], [29.685, 76.991], [29.686, 76.991]],
+        landCover: { canAnalyzeFarmland: true }
+      }
+    };
+    assert.equal(canNavigateToStep(4, state).allowed, true);
+  });
+
   test('rejects out of bounds step numbers', () => {
     assert.equal(canNavigateToStep(0, {}).allowed, false);
     assert.equal(canNavigateToStep(8, {}).allowed, false);

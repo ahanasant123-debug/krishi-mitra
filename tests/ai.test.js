@@ -53,6 +53,28 @@ describe('Gemma AI Agronomic & Economic Summarizer Tests', () => {
     assert.ok(summary.includes('today'));
   });
 
+  test('includes farm land calibration note when buildings or water bodies are detected', () => {
+    const summary = generateAgronomicSummary({
+      type: 'irrigation',
+      lang: 'en',
+      data: {
+        crop: 'Wheat',
+        soil: 'Alluvial Loam',
+        acres: 1.5,
+        verdict: 'today',
+        mm: 15,
+        litres: 90000,
+        when: '5–8 AM',
+        stage: { name: 'Tillering' },
+        pestRisk: { level: 'Low', diseaseName: 'Rust' },
+        fertPlan: { leachingRisk: 'Low' },
+        landCover: { buildingsPercent: 25, waterPercent: 10, nonFarmAcres: 0.5 }
+      }
+    });
+
+    assert.ok(summary.includes('calibrated strictly for the 1.5 acres of cultivable farm land'));
+  });
+
   test('generates authentic Hindi irrigation summary with Devanagari numerals and terminology', () => {
     const summary = generateAgronomicSummary({
       type: 'irrigation',

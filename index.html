@@ -71,10 +71,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .data-badge.live{background:#e8f0de;color:#2f5433;border:1px solid #c8ddbc}
 .data-badge.est{background:#fdf2d9;color:#7a5a1f;border:1px solid #ebd39b}
 .data-badge.sim{background:#eee8f5;color:#523a70;border:1px solid #d3c4e3}
+.data-badge.warn{background:#fbeae5;color:#a4482b;border:1px solid #eccbc2}
+.data-badge.water{background:#e3f2fd;color:#1565c0;border:1px solid #bbdefb}
 .data-badge .dot{width:6px;height:6px;border-radius:50%;display:inline-block}
 .data-badge.live .dot{background:#3f6b45}
 .data-badge.est .dot{background:#c48a27}
 .data-badge.sim .dot{background:#7c5295}
+.data-badge.warn .dot{background:#c25232}
+.data-badge.water .dot{background:#1976d2}
 
 /* ---------- login ---------- */
 .login-shell{display:grid;grid-template-columns:1.05fr .95fr;min-height:100vh}
@@ -165,7 +169,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .side-col .card h3{font-size:20px;margin-bottom:4px}
 .side-col .muted{font-size:12.5px;line-height:1.5}
 .side-col .btn{margin-top:10px}
-.map-hintbar{padding:10px 16px;font-size:11.5px;color:var(--ink-3);border-top:1px solid var(--line-2);display:flex;gap:14px;flex-wrap:wrap}
+.map-hintbar{padding:10px 16px;font-size:11.5px;color:var(--ink-3);border-top:1px solid var(--line-2);display:flex;gap:14px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.map-hintbar-meta{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}
+.map-key-btn{border:1px solid var(--line);background:#fbf8ef;color:var(--ink-2);font-family:inherit;font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;cursor:pointer;transition:background .15s,border-color .15s}
+.map-key-btn:hover{background:#f2ecdc;border-color:#9cb287}
+.map-key-btn.active{background:#eef3e4;border-color:#cbe0b4;color:#2f5529}
 .trace-tools{position:absolute;top:14px;left:14px;z-index:500;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 28px)}
 .trace-tools button{height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:rgba(255,253,247,.95);font-family:inherit;font-size:11.5px;font-weight:600;color:var(--ink-2);cursor:pointer;backdrop-filter:blur(6px)}
 .trace-tools button.primary{background:var(--forest);color:#fff4df;border-color:var(--forest)}
@@ -180,6 +188,22 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .area-bar{height:5px;border-radius:999px;background:rgba(255,255,255,.12);margin-top:16px;overflow:hidden}
 .area-bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#8fae77,#e8c17c);border-radius:999px;transition:width .3s}
 .area-note{font-size:10.5px;color:#98a892;margin-top:9px}
+.net-area-pill{margin-top:8px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:rgba(245,158,11,.18);border:1px solid rgba(245,158,11,.45);color:#fde68a;font-size:11px;font-weight:600}
+@keyframes kmPolyPulse{0%,100%{fill-opacity:.18;stroke-opacity:.85}50%{fill-opacity:.42;stroke-opacity:1}}
+.km-poly-pulse{animation:kmPolyPulse 1.3s ease-in-out infinite}
+.area-guardrail-warn{margin-top:10px;padding:10px 13px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px}
+.area-guardrail-warn[hidden]{display:none}
+.tier-alert-banner{margin:12px 14px;padding:13px 15px;border-radius:13px;border:1px solid var(--line);display:flex;flex-direction:column;gap:8px;font-size:12.5px}
+.tier-alert-banner[hidden]{display:none}
+.tier-alert-banner.tier-hard{background:#fef2f2;border-color:#fca5a5;color:#7f1d1d}
+.tier-alert-banner.tier-partial{background:#fffbeb;border-color:#fcd34d;color:#78350f}
+.tier-alert-banner.tier-ambiguous{background:#fefce8;border-color:#fde047;color:#713f12}
+.tier-banner-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:700}
+.telemetry-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(0,0,0,.06);border:1px solid rgba(0,0,0,.09)}
+.tier-banner-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
+.confirm-override-btn{border:1px solid #d97706;background:#f59e0b;color:#fff;font-family:inherit;font-size:11.5px;font-weight:700;padding:7px 13px;border-radius:9px;cursor:pointer}
+.confirm-override-btn.confirmed{background:#15803d;border-color:#166534}
+.clear-redraw-btn{border:1px solid #dc2626;background:#ef4444;color:#fff;font-family:inherit;font-size:11.5px;font-weight:700;padding:7px 13px;border-radius:9px;cursor:pointer}
 
 /* scanning */
 .scan-stage{display:grid;place-items:center;min-height:520px}
@@ -453,6 +477,60 @@ footer.app-foot{margin-top:34px;padding-top:18px;border-top:1px solid var(--line
   .mandi-cards{grid-template-columns:1fr}
 }
 
+/* Land Cover & Area Surface Classification */
+.land-seg-bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:#ece6d7;margin:10px 0 6px}
+.land-seg-bar .seg{height:100%;transition:width .3s ease}
+.land-seg-bar .seg.farm{background:#4d7a52}
+.land-seg-bar .seg.build{background:#b65f3b}
+.land-seg-bar .seg.water{background:#2b74b3}
+.land-seg-bar .seg.other{background:#a8a08c}
+.land-breakdown-sub{font-size:11.5px;color:var(--ink-2);margin-bottom:8px;font-weight:500}
+.land-notice-box{background:#fdf5e2;border:1px solid #ebd39b;border-radius:10px;padding:9px 12px;font-size:11.5px;line-height:1.45;color:#755214;margin-top:8px}
+.land-notice-box.warn{background:#fdf0ed;border-color:#f1c5bb;color:#93381e}
+.land-notice-box.water{background:#edf5fd;border-color:#c7defa;color:#17528e}
+.land-notice-box.good{background:#edf6ec;border-color:#c4e1bf;color:#275d2c}
+.land-presets{display:flex;align-items:center;gap:5px;margin-top:10px;padding-top:9px;border-top:1px dashed var(--line-2);flex-wrap:wrap}
+.land-preset-btn{border:1px solid var(--line);background:#fbf8ef;border-radius:999px;padding:3px 8px;font-family:inherit;font-size:10.5px;color:var(--ink-2);cursor:pointer;transition:.15s}
+.land-preset-btn:hover{background:#fff;border-color:#bcd0b0}
+.land-preset-btn.active{background:var(--forest);border-color:var(--forest);color:#f7eedb;font-weight:600}
+
+/* Area Details Modal Dialog */
+.modal-backdrop{position:fixed;inset:0;background:rgba(18,28,20,.68);backdrop-filter:blur(5px);z-index:1000;display:flex;align-items:center;justify-content:center;padding:18px;animation:fadeIn .2s ease}
+.modal-backdrop[hidden]{display:none!important}
+.modal-dialog{background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:0 25px 60px -15px rgba(0,0,0,.45);width:100%;max-width:580px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;animation:slideUp .25s ease}
+@keyframes slideUp{from{transform:translateY(20px);opacity:0}to{transform:translateY(0);opacity:1}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line-2);background:#fdfbf7}
+.modal-icon{width:36px;height:36px;border-radius:10px;background:#f4ede0;display:grid;place-items:center;font-size:18px;flex:none}
+.modal-sub{font-size:11.5px;color:var(--ink-3);margin-top:2px}
+.modal-close-btn{width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:none;cursor:pointer;display:grid;place-items:center;font-size:13px;color:var(--ink-3)}
+.modal-close-btn:hover{background:#eee6d6;color:var(--ink)}
+.modal-body{padding:18px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
+.modal-alert{border-radius:12px;padding:12px 14px;border:1px solid}
+.modal-alert.warn{background:#fef1ed;border-color:#f7cebe;color:#8c3217}
+.modal-alert.water{background:#eef6fd;border-color:#c5e1fb;color:#124d86}
+.modal-alert.good{background:#eef7ed;border-color:#c4e4c2;color:#235828}
+.modal-alert.mixed{background:#fdf5e2;border-color:#ebd39b;color:#755214}
+.modal-alert-title{font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:6px}
+.modal-alert-text{font-size:12px;line-height:1.45;margin-top:4px;opacity:.94}
+.modal-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.modal-stat-card{background:#fbf8ef;border:1px solid var(--line-2);border-radius:12px;padding:10px 12px}
+.modal-stat-card .lbl{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);font-weight:700}
+.modal-stat-card .val{font-family:var(--display);font-size:20px;color:var(--ink);line-height:1.1;margin-top:4px}
+.modal-stat-card .val small{font-family:var(--sans);font-size:11px;color:var(--ink-3);margin-left:2px}
+.modal-stat-card .sub{font-size:10.5px;color:var(--ink-3);margin-top:2px}
+.modal-sec-title{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);font-weight:700;margin-bottom:6px}
+.features-list{margin:0;padding-left:18px;font-size:12px;color:var(--ink-2);line-height:1.5}
+.features-list li{margin-bottom:3px}
+.spectral-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.spectral-pill{background:#f7f3e8;border:1px solid var(--line-2);border-radius:10px;padding:8px 10px;text-align:center}
+.spectral-pill .sp-lbl{display:block;font-size:9px;text-transform:uppercase;font-weight:700;color:var(--ink-3)}
+.spectral-pill .sp-val{font-family:var(--display);font-size:16px;margin-top:2px;display:block;font-weight:600}
+.spectral-pill .sp-status{display:block;font-size:9.5px;color:var(--ink-3);margin-top:2px}
+.policy-box{background:#f7fbf5;border:1px solid #d5ebd0;border-radius:12px;padding:12px 14px}
+.policy-head{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--forest)}
+.modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line-2);background:#fdfbf7;flex-wrap:wrap}
+
 @media print{
   .appbar,.step-actions,.actions-row,.crop-head-row,.map-shell,.trace-tools,.toast,.grain,.btn{display:none!important}
   body{background:#fff}
@@ -609,7 +687,13 @@ footer.app-foot{margin-top:34px;padding-top:18px;border-top:1px solid var(--line
             <div class="corner-val" id="locCoords">—</div>
             <div class="corner-sub" id="locAcc">Standing by</div>
           </div>
-          <div class="map-hintbar"><span>Tap anywhere on the map to move the pin.</span><span>Imagery © Esri · Maxar</span></div>
+          <div class="map-hintbar">
+            <span>Tap anywhere on the map to move the pin.</span>
+            <span class="map-hintbar-meta">
+              <span id="mapAttribution">Imagery © Esri · Maxar</span>
+              <button type="button" class="map-key-btn" id="gmapsKeyBtn" title="Configure Google Maps API Key">Google Maps API</button>
+            </span>
+          </div>
         </div>
         <aside class="side-col">
           <div class="card card-pad">
@@ -639,14 +723,49 @@ footer.app-foot{margin-top:34px;padding-top:18px;border-top:1px solid var(--line
           </div>
           <div id="traceMap" class="map-xl"></div>
           <div class="trace-hint" id="traceHint">Tap each corner of your plot to begin.</div>
+          <div class="area-guardrail-warn" id="areaGuardrailWarn" hidden></div>
+          <div class="tier-alert-banner" id="tierAlertBanner" hidden>
+            <div class="tier-banner-head">
+              <span id="tierAlertTitle">Land-cover check</span>
+              <span class="telemetry-pill" id="tierTelemetryPill"></span>
+            </div>
+            <div id="tierAlertDesc"></div>
+            <div class="tier-banner-actions" id="tierBannerActions">
+              <button type="button" class="clear-redraw-btn" id="tierClearRedrawBtn" hidden>Clear &amp; Redraw Boundary</button>
+              <button type="button" class="confirm-override-btn" id="confirmFarmlandToggle" hidden>Confirm This Is Farmland</button>
+            </div>
+          </div>
         </div>
         <aside class="side-col">
           <div class="area-card">
             <div class="area-lbl">Plot area</div>
             <div class="area-val"><span id="areaAcres">0.00</span><small>acres</small></div>
             <div class="area-sub" id="areaHa">0.00 hectares</div>
+            <div class="net-area-pill" id="netAreaNote" hidden></div>
             <div class="area-bar"><span id="areaBar"></span></div>
             <div class="area-note">Typical smallholder plot: 0.5–2.5 acres</div>
+          </div>
+          <!-- Land Cover & Site Composition Card -->
+          <div class="card card-pad" id="landCoverCard">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <span class="eyebrow"><span class="spark"></span><span data-i18n="landComposition">Site Composition</span></span>
+              <span id="landStatusBadge" class="data-badge live">🌱 Farm Land</span>
+            </div>
+            <div class="land-seg-bar" id="landCoverBar">
+              <span class="seg farm" style="width:100%" title="Farmland"></span>
+              <span class="seg build" style="width:0%" title="Buildings & Construction"></span>
+              <span class="seg water" style="width:0%" title="Water Body"></span>
+              <span class="seg other" style="width:0%" title="Other"></span>
+            </div>
+            <div class="land-breakdown-sub" id="landCoverBreakdown">100% Farmland (0.00 ac)</div>
+            <div class="land-notice-box" id="landNoticeBox" hidden></div>
+            <button type="button" class="btn btn-line sm full" id="viewAreaDetailsBtn" style="margin-top:10px">
+              <span>📋</span> <span data-i18n="viewAreaDetails">View Area Details</span>
+            </button>
+            <div class="land-verify-tag" style="margin-top:9px;font-size:10.5px;color:var(--ink-3);display:flex;align-items:center;gap:6px">
+              <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#3f6b45"></span>
+              <span>Automatic satellite surface classification active</span>
+            </div>
           </div>
           <div class="card card-pad">
             <div class="kv-list" id="traceKv">
@@ -654,7 +773,7 @@ footer.app-foot{margin-top:34px;padding-top:18px;border-top:1px solid var(--line
               <div class="kv"><span>Perimeter</span><b>—</b></div>
               <div class="kv"><span>Center</span><b>—</b></div>
             </div>
-            <button class="btn btn-primary full" id="scanBtn" type="button">Scan this plot →</button>
+            <button class="btn btn-primary full" id="scanBtn" type="button">Run Crop Scan →</button>
             <button class="btn btn-ghost full" id="estimateBtn" type="button">Use a 1-acre estimate</button>
           </div>
         </aside>
@@ -679,6 +798,19 @@ footer.app-foot{margin-top:34px;padding-top:18px;border-top:1px solid var(--line
 
       <div class="scan-results" id="scanResults" hidden>
         <div class="data-strip" id="dataStrip"></div>
+        <!-- Effective Farmland Analysis Notification Card -->
+        <div class="card card-pad" id="scanLandCard" style="margin-bottom:16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div>
+              <div class="eyebrow"><span class="spark"></span><span data-i18n="effectiveFarmland">Effective Farmland Analyzed</span></div>
+              <h3 id="scanLandTitle" style="margin:4px 0 2px">1.00 acres of pure agricultural soil</h3>
+              <p class="muted" id="scanLandSub" style="margin:0">Excluding 0.00 acres of non-farm structures (buildings/water bodies).</p>
+            </div>
+            <button type="button" class="btn btn-line sm" id="scanAreaDetailsBtn">
+              <span>📋</span> <span data-i18n="viewAreaDetails">View Area Details</span>
+            </button>
+          </div>
+        </div>
         <div class="scan-grid">
           <div class="card card-pad" id="soilCard"></div>
           <div class="card card-pad setup-card">
@@ -1014,6 +1146,99 @@ footer.app-foot{margin-top:34px;padding-top:18px;border-top:1px solid var(--line
     </section>
   </main>
 </section>
+
+<!-- Area Surface Details & Land Cover Modal -->
+<div class="modal-backdrop" id="areaDetailsModal" hidden>
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <div style="display:flex;align-items:center;gap:10px">
+        <span class="modal-icon" id="modalStatusIcon">🏛️</span>
+        <div>
+          <h3 id="modalTitle" style="margin:0;font-size:18px" data-i18n="areaDetailsTitle">Selected Area Surface Details</h3>
+          <div class="modal-sub" id="modalSub">Biophysical land classification & structure detection</div>
+        </div>
+      </div>
+      <button type="button" class="modal-close-btn" id="closeAreaModalBtn" aria-label="Close modal">✕</button>
+    </div>
+    <div class="modal-body">
+      <!-- Status Alert Banner -->
+      <div class="modal-alert warn" id="modalAlertBox">
+        <div class="modal-alert-title" id="modalAlertTitle">⚠️ Buildings / Construction Detected</div>
+        <div class="modal-alert-text" id="modalAlertDesc">
+          This selected area contains existing constructed buildings. Krishi Mitra is designed to analyze agricultural farm lands only.
+        </div>
+      </div>
+
+      <!-- Area Breakdown Grid -->
+      <div class="modal-grid">
+        <div class="modal-stat-card">
+          <div class="lbl" data-i18n="farmlandAcresLbl">Cultivable Farmland</div>
+          <div class="val" id="modalFarmAcres">0.00 <small>ac</small></div>
+          <div class="sub" id="modalFarmPct">0% of total area</div>
+        </div>
+        <div class="modal-stat-card">
+          <div class="lbl" data-i18n="buildingsAcresLbl">Buildings & Construction</div>
+          <div class="val" id="modalBuildAcres">0.00 <small>ac</small></div>
+          <div class="sub" id="modalBuildPct">0% of total area</div>
+        </div>
+        <div class="modal-stat-card">
+          <div class="lbl" data-i18n="waterAcresLbl">Water Bodies</div>
+          <div class="val" id="modalWaterAcres">0.00 <small>ac</small></div>
+          <div class="sub" id="modalWaterPct">0% of total area</div>
+        </div>
+        <div class="modal-stat-card">
+          <div class="lbl">Total Selected Area</div>
+          <div class="val" id="modalTotalAcres">1.00 <small>ac</small></div>
+          <div class="sub" id="modalTotalHa">0.405 ha</div>
+        </div>
+      </div>
+
+      <!-- Detected Features List -->
+      <div>
+        <div class="modal-sec-title">Detected Ground Features & Surface Profile</div>
+        <ul class="features-list" id="modalFeaturesList"></ul>
+      </div>
+
+      <!-- Remote Sensing Spectral Indices -->
+      <div>
+        <div class="modal-sec-title" data-i18n="spectralIndicesLbl">Remote Sensing Spectral Indices</div>
+        <div class="spectral-row">
+          <div class="spectral-pill">
+            <span class="sp-lbl">NDVI (Vegetation)</span>
+            <span class="sp-val" id="modalNdvi">0.68</span>
+            <span class="sp-status" id="modalNdviStatus">Arable Soil</span>
+          </div>
+          <div class="spectral-pill">
+            <span class="sp-lbl">NDBI (Built-up)</span>
+            <span class="sp-val" id="modalNdbi">-0.22</span>
+            <span class="sp-status" id="modalNdbiStatus">Low Imperviousness</span>
+          </div>
+          <div class="spectral-pill">
+            <span class="sp-lbl">NDWI (Water)</span>
+            <span class="sp-val" id="modalNdwi">-0.18</span>
+            <span class="sp-status" id="modalNdwiStatus">Terrestrial</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Domain Rule Callout -->
+      <div class="policy-box">
+        <div class="policy-head">
+          <span style="font-size:16px">🌾</span>
+          <b data-i18n="krishiPolicyTitle">Krishi Mitra Domain Rule</b>
+        </div>
+        <p data-i18n="krishiPolicyNotice" style="margin:6px 0 0;font-size:12px;line-height:1.5;color:var(--ink-2)">
+          Krishi Mitra is dedicated to agricultural intelligence. It analyzes agricultural farm lands only. Any detected buildings, concrete, or water bodies are isolated so agronomic models apply strictly to cultivable soil.
+        </p>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-ghost sm" id="modalDismissBtn" data-i18n="closeModalBtn">Close</button>
+      <button type="button" class="btn btn-line sm" id="modalRedrawBtn" data-i18n="redrawPlotBtn">Adjust / Redraw Plot</button>
+      <button type="button" class="btn btn-primary sm" id="modalAnalyzeFarmBtn" data-i18n="analyzeFarmOnlyBtn">Analyze Farm Land Only</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

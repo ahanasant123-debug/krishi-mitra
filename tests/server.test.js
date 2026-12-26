@@ -6,6 +6,8 @@ import {
   rateLimitMap,
   COMMODITY_REGEX,
   handleMarketRequest,
+  handleMapsConfig,
+  handleLandCoverDetect,
   RATE_LIMIT_WINDOW_MS,
   MAX_REQUESTS_PER_WINDOW
 } from '../server.js';
@@ -72,6 +74,10 @@ describe('Hardened Backend Middleware & Handlers Tests', () => {
     assert.equal(res.getHeader('referrer-policy'), 'strict-origin-when-cross-origin');
     assert.ok(res.getHeader('content-security-policy'));
     assert.ok(res.getHeader('content-security-policy').includes("default-src 'self'"));
+    assert.ok(res.getHeader('content-security-policy').includes('https://maps.googleapis.com'));
+    assert.ok(res.getHeader('content-security-policy').includes('https://maps.gstatic.com'));
+    assert.ok(res.getHeader('content-security-policy').includes('https://rest.isric.org'));
+    assert.ok(res.getHeader('content-security-policy').includes('https://overpass-api.de'));
   });
 
   test('rateLimiter permits normal request volume and throttles bursts with 429', () => {
@@ -132,5 +138,73 @@ describe('Hardened Backend Middleware & Handlers Tests', () => {
     assert.equal(res.statusCode, 503);
     assert.ok(res.body.error.includes('AGMARKNET_KEY is not configured'));
     assert.deepEqual(res.body.records, []);
+  });
+
+  test('handleMapsConfig returns fallback provider when GOOGLE_MAPS_API_KEY is unset', () => {
+    const prev = process.env.GOOGLE_MAPS_API_KEY;
+    delete process.env.GOOGLE_MAPS_API_KEY;
+
+    const req = createMockReq();
+    const res = createMockRes();
+    handleMapsConfig(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.getHeader('cache-control'), 'no-store');
+    assert.deepEqual(res.body, {
+      ok: true,
+      enabled: false,
+      provider: 'leaflet-esri',
+      apiKey: null
+    });
+
+    if (prev !== undefined) process.env.GOOGLE_MAPS_API_KEY = prev;
+  });
+
+  test('handleMapsConfig returns google provider and trimmed key when GOOGLE_MAPS_API_KEY is set', () => {
+    const prev = process.env.GOOGLE_MAPS_API_KEY;
+    process.env.GOOGLE_MAPS_API_KEY = '  AIzaTestKey123  ';
+
+    const req = createMockReq();
+    const res = createMockRes();
+    handleMapsConfig(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, {
+      ok: true,
+      enabled: true,
+      provider: 'google',
+      apiKey: 'AIzaTestKey123'
+    });
+
+    if (prev !== undefined) {
+      process.env.GOOGLE_MAPS_API_KEY = prev;
+    } else {
+      delete process.env.GOOGLE_MAPS_API_KEY;
+    }
+  });
+
+  test('handleLandCoverDetect validates polygon vertices and returns cached tier telemetry', async () => {
+    const badReq = createMockReq({ body: { points: [[29.68, 76.99]] } });
+    const badRes = createMockRes();
+    await handleLandCoverDetect(badReq, badRes);
+    assert.equal(badRes.statusCode, 400);
+
+    const goodReq = createMockReq({
+      body: {
+        points: [
+          [29.7009, 76.9417],
+          [29.7009, 76.9423],
+          [29.7015, 76.9423],
+          [29.7015, 76.9417]
+        ],
+        locationName: 'Karnal Plot'
+      }
+    });
+    const goodRes = createMockRes();
+    await handleLandCoverDetect(goodReq, goodRes);
+    assert.equal(goodRes.statusCode, 200);
+    assert.equal(goodRes.body.tier, 'partial');
+    assert.ok(goodRes.body.telemetryPill);
+    assert.ok(goodRes.body.netCultivableHa > 0);
   });
 });

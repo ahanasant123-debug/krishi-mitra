@@ -123,6 +123,7 @@ export function savePlot(plot) {
     centre: plot.centre ? [Number(plot.centre[0].toFixed(5)), Number(plot.centre[1].toFixed(5))] : null,
     isEstimate: !!plot.isEstimate,
     dataType: plot.isEstimate ? 'estimated' : 'live',
+    landCover: plot.landCover || null,
     updatedAt: Date.now()
   };
   store.set(STORAGE_KEYS.PLOT, payload);
